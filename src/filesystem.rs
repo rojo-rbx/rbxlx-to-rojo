@@ -49,7 +49,7 @@ impl FileSystem {
         let source = root.join(SRC);
         let project = Project::new();
 
-        fs::create_dir(&source).ok(); // It'll error later if it matters
+        fs::create_dir_all(&source).ok(); // Create src directory and any missing parent directories
 
         Self {
             project,
@@ -76,7 +76,7 @@ impl InstructionReader for FileSystem {
                     partition.path = Some(PathBuf::from(SRC).join(path));
                 }
 
-                for mut child in partition.children.values_mut() {
+                for child in partition.children.values_mut() {
                     if let Some(path) = &child.path {
                         child.path = Some(PathBuf::from(SRC).join(path));
                     }
@@ -86,18 +86,21 @@ impl InstructionReader for FileSystem {
             }
 
             Instruction::CreateFile { filename, contents } => {
-                let mut file = File::create(self.source.join(&filename)).unwrap_or_else(|error| {
+                let file_path = self.source.join(&filename);
+                // Ensure parent directory exists
+                if let Some(parent) = file_path.parent() {
+                    fs::create_dir_all(parent).unwrap_or_else(|error| {
+                        panic!("can't create parent directory for {:?}: {:?}", filename, error)
+                    });
+                }
+                let mut file = File::create(file_path).unwrap_or_else(|error| {
                     panic!("can't create file {:?}: {:?}", filename, error)
                 });
-                file.write_all(&contents).unwrap_or_else(|error| {
-                    panic!("can't write to file {:?} due to {:?}", filename, error)
-                });
+                file.write_all(&contents).expect("can't write file");
             }
 
             Instruction::CreateFolder { folder } => {
-                fs::create_dir_all(self.source.join(&folder)).unwrap_or_else(|error| {
-                    panic!("can't write to folder {:?}: {:?}", folder, error)
-                });
+                fs::create_dir_all(self.source.join(folder)).expect("can't write folder");
             }
         }
     }

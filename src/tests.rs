@@ -1,12 +1,13 @@
 use crate::{filesystem::FileSystem, process_instructions, structures::*};
 use log::info;
 use pretty_assertions::assert_eq;
+use rbx_binary;
 use rbx_dom_weak::types::Variant;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
-    io::ErrorKind,
+    io::{BufReader, ErrorKind},
     time::Instant,
 };
 
@@ -74,19 +75,10 @@ impl InstructionReader for VirtualFileSystem {
                 };
 
                 let contents_string = String::from_utf8_lossy(&contents).into_owned();
-                let rbxmx = filename.ends_with(".rbxmx");
                 system.files.insert(
                     filename,
                     VirtualFile {
-                        contents: if rbxmx {
-                            let tree = rbx_xml::from_str_default(&contents_string)
-                                .expect("couldn't decode encoded xml");
-                            let child_id = tree.root().children()[0];
-                            let child_instance = tree.get_by_ref(child_id).unwrap().clone();
-                            VirtualFileContents::Instance(child_instance.properties.to_owned())
-                        } else {
-                            VirtualFileContents::Bytes(contents_string)
-                        },
+                        contents: VirtualFileContents::Bytes(contents_string),
                     },
                 );
             }
@@ -113,11 +105,24 @@ fn run_tests() {
         info!("testing {:?}", path);
 
         let mut source_path = path.clone();
-        source_path.push("source.rbxmx");
-        let source = fs::read_to_string(&source_path).expect("couldn't read source.rbxmx");
+        source_path.push("source.rbxl");
+        
+        // Try .rbxl first, then .rbxm as fallback
+        let source_file = if source_path.exists() {
+            source_path
+        } else {
+            source_path.set_extension("rbxm");
+            if !source_path.exists() {
+                panic!("Could not find source.rbxl or source.rbxm in {:?}", path);
+            }
+            source_path
+        };
+
+        let source = fs::File::open(&source_file).expect("couldn't read source file");
+        let source_reader = BufReader::new(source);
 
         let time = Instant::now();
-        let tree = rbx_xml::from_str_default(&source).expect("couldn't deserialize source.rbxmx");
+        let tree = rbx_binary::from_reader_default(source_reader).expect("couldn't deserialize source file");
         info!(
             "decoding for {:?} took {}ms",
             path,

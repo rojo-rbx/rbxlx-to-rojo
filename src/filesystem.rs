@@ -86,7 +86,14 @@ impl InstructionReader for FileSystem {
             }
 
             Instruction::CreateFile { filename, contents } => {
-                let mut file = File::create(self.source.join(&filename)).unwrap_or_else(|error| {
+                let full_path = self.source.join(&filename);
+                // Create parent directories if they don't exist
+                if let Some(parent) = full_path.parent() {
+                    fs::create_dir_all(parent).unwrap_or_else(|error| {
+                        panic!("can't create directory {:?}: {:?}", parent, error)
+                    });
+                }
+                let mut file = File::create(&full_path).unwrap_or_else(|error| {
                     panic!("can't create file {:?}: {:?}", filename, error)
                 });
                 file.write_all(&contents).unwrap_or_else(|error| {

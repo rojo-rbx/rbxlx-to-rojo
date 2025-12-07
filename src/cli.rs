@@ -3,7 +3,7 @@ use rbxlx_to_rojo::{filesystem::FileSystem, process_instructions};
 use std::{
     borrow::Cow,
     fmt, fs,
-    io::{self, BufReader, Write},
+    io::{self, BufReader, Read, Seek, SeekFrom, Write},
     path::PathBuf,
     sync::{Arc, RwLock},
 };
@@ -28,7 +28,7 @@ impl fmt::Display for Problem {
             ),
 
             Problem::InvalidFile => {
-                write!(formatter, "The file provided does not have a recognized file extension")
+                write!(formatter, "The file provided does not have a recognized file extension (expected .rbxl or .rbxm)")
             }
 
             Problem::IoError(doing_what, error) => {
@@ -91,12 +91,12 @@ fn routine() -> Result<(), Problem> {
     log::set_boxed_logger(Box::new(logger)).unwrap();
     log::set_max_level(log::LevelFilter::Info);
 
-    info!("rbxlx-to-rojo {}", env!("CARGO_PKG_VERSION"));
+    info!("rbxl-to-rojo {}", env!("CARGO_PKG_VERSION"));
 
     info!("Select a place file.");
     let file_path = PathBuf::from(match std::env::args().nth(1) {
         Some(text) => text,
-        None => match nfd::open_file_dialog(Some("rbxl,rbxm,rbxlx,rbxmx"), None)
+        None => match nfd::open_file_dialog(Some("rbxl,rbxm"), None)
             .map_err(|error| Problem::NFDError(error.to_string()))?
         {
             nfd::Response::Okay(path) => path,
@@ -106,24 +106,38 @@ fn routine() -> Result<(), Problem> {
     });
 
     info!("Opening place file");
-    let file_source = BufReader::new(
-        fs::File::open(&file_path)
-            .map_err(|error| Problem::IoError("read the place file", error))?,
-    );
+    let mut file = fs::File::open(&file_path)
+        .map_err(|error| Problem::IoError("read the place file", error))?;
+    
+    // Check if file is actually XML format (starts with <roblox and is valid XML)
+    let mut header = [0u8; 20];
+    file.read_exact(&mut header)
+        .map_err(|error| Problem::IoError("read file header", error))?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|error| Problem::IoError("seek file", error))?;
+    
+    // Check for valid XML: should start with <?xml or <roblox (without !)
+    let is_xml = header.starts_with(b"<?xml") || 
+                 (header.starts_with(b"<roblox") && !header.starts_with(b"<roblox!"));
+    
+    let file_source = BufReader::new(file);
     info!("Decoding place file, this is the longest part...");
 
-    let tree = match file_path
-        .extension()
-        .map(|extension| extension.to_string_lossy())
-    {
-        Some(Cow::Borrowed("rbxmx")) | Some(Cow::Borrowed("rbxlx")) => {
-            rbx_xml::from_reader_default(file_source).map_err(Problem::XMLDecodeError)
+    let tree = if is_xml {
+        // File is XML format, decode as XML
+        rbx_xml::from_reader_default(file_source).map_err(Problem::XMLDecodeError)?
+    } else {
+        // File is binary format, decode as binary
+        match file_path
+            .extension()
+            .map(|extension| extension.to_string_lossy())
+        {
+            Some(Cow::Borrowed("rbxm")) | Some(Cow::Borrowed("rbxl")) => {
+                rbx_binary::from_reader(file_source).map_err(Problem::BinaryDecodeError)?
+            }
+            _ => return Err(Problem::InvalidFile),
         }
-        Some(Cow::Borrowed("rbxm")) | Some(Cow::Borrowed("rbxl")) => {
-            rbx_binary::from_reader_default(file_source).map_err(Problem::BinaryDecodeError)
-        }
-        _ => Err(Problem::InvalidFile),
-    }?;
+    };
 
     info!("Select the path to put your Rojo project in.");
     let root = PathBuf::from(match std::env::args().nth(2) {
@@ -137,22 +151,26 @@ fn routine() -> Result<(), Problem> {
         },
     });
 
-    let mut filesystem = FileSystem::from_root(root.join(file_path.file_stem().unwrap()).into());
+    let output_dir = root.join(file_path.file_stem().unwrap());
+    fs::create_dir_all(&output_dir)
+        .map_err(|error| Problem::IoError("couldn't create output directory", error))?;
+    
+    let mut filesystem = FileSystem::from_root(output_dir.into());
 
     log_file.write().unwrap().replace(
-        fs::File::create(root.join("rbxlx-to-rojo.log"))
+        fs::File::create(root.join("rbxl-to-rojo.log"))
             .map_err(|error| Problem::IoError("couldn't create log file", error))?,
     );
 
     info!("Starting processing, please wait a bit...");
     process_instructions(&tree, &mut filesystem);
-    info!("Done! Check rbxlx-to-rojo.log for a full log.");
+    info!("Done! Check rbxl-to-rojo.log for a full log.");
     Ok(())
 }
 
 fn main() {
     if let Err(error) = routine() {
-        eprintln!("An error occurred while using rbxlx-to-rojo.");
+        eprintln!("An error occurred while using rbxl-to-rojo.");
         eprintln!("{}", error);
     }
 }

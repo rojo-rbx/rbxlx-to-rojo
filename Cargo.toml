@@ -1,8 +1,8 @@
 [package]
 name = "rbxlx-to-rojo"
-version = "1.0.1"
+version = "1.1.1"
 authors = ["Kampfkarren"]
-edition = "2018"
+edition = "2024"
 
 [lib]
 name = "rbxlx_to_rojo"
@@ -10,25 +10,28 @@ path = "src/lib.rs"
 
 [[bin]]
 name = "rbxlx-to-rojo"
-path = "src/cli.rs"
-required-features = ["cli"]
+path = "src/main.rs"
 
 [dependencies]
-env_logger = "0.6"
+env_logger = "0.11.11"
 lazy_static = "1.4"
-log = "0.4"
-rbx_binary = { git = "https://github.com/rojo-rbx/rbx-dom/", branch = "master" }
-rbx_dom_weak = { git = "https://github.com/rojo-rbx/rbx-dom/", branch = "master" }
-rbx_reflection = "3" # TODO: This won't always be latest, and that's an issue
-rbx_xml = { git = "https://github.com/rojo-rbx/rbx-dom/", branch = "master" }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+log = "0.4.33"
+rbx_binary = "2.0.1"
+rbx_dom_weak = "4.1.0"
+rbx_reflection = "6.1.0"
+rbx_reflection_database = "2.0.2"
+rbx_xml = "2.0.1"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
 
-# CLI
-nfd = { git = "https://github.com/saurvs/nfd-rs", optional = true }
+# File Picker
+rfd = { version = "0.17.2", optional = true }
+# GUI
+eframe = { version = "0.35.0", optional = true }
 
 [dev-dependencies]
-pretty_assertions = "0.6"
+pretty_assertions = "1.4.0"
 
 [features]
-cli = ["nfd"]
+file_picker = ["rfd"]
+gui = ["file_picker", "eframe"]

@@ -1,10 +1,10 @@
 use crate::{filesystem::FileSystem, process_instructions, structures::*};
 use log::info;
 use pretty_assertions::assert_eq;
-use rbx_dom_weak::types::Variant;
+use rbx_dom_weak::{types::Variant, UstrMap};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     fs,
     io::ErrorKind,
     time::Instant,
@@ -13,7 +13,7 @@ use std::{
 #[derive(Deserialize, Serialize, Debug, PartialEq)]
 enum VirtualFileContents {
     Bytes(String),
-    Instance(HashMap<String, Variant>),
+    Instance(UstrMap<Variant>),
     Vfs(VirtualFileSystem),
 }
 
@@ -41,7 +41,7 @@ impl InstructionReader for VirtualFileSystem {
         self.finished = true;
     }
 
-    fn read_instruction<'a>(&mut self, instruction: Instruction<'a>) {
+    fn read_instruction(&mut self, instruction: Instruction) {
         match instruction {
             Instruction::AddToTree { name, partition } => {
                 self.tree.insert(name, partition);
@@ -52,14 +52,14 @@ impl InstructionReader for VirtualFileSystem {
                     .parent()
                     .expect("no parent?")
                     .to_string_lossy()
-                    .replace("\\", "/");
+                    .replace('\\', "/");
                 let filename = filename
                     .file_name()
                     .expect("no filename?")
                     .to_string_lossy()
-                    .replace("\\", "/");
+                    .replace('\\', "/");
 
-                let system = if parent == "" {
+                let system = if parent.is_empty() {
                     self
                 } else {
                     match self
@@ -74,6 +74,8 @@ impl InstructionReader for VirtualFileSystem {
                 };
 
                 let contents_string = String::from_utf8_lossy(&contents).into_owned();
+                #[cfg(target_os = "windows")]
+                let contents_string = change_content_strings(&contents_string);
                 let rbxmx = filename.ends_with(".rbxmx");
                 system.files.insert(
                     filename,
@@ -82,7 +84,7 @@ impl InstructionReader for VirtualFileSystem {
                             let tree = rbx_xml::from_str_default(&contents_string)
                                 .expect("couldn't decode encoded xml");
                             let child_id = tree.root().children()[0];
-                            let child_instance = tree.get_by_ref(child_id).unwrap().clone();
+                            let child_instance = tree.get_by_ref(child_id).unwrap();
                             VirtualFileContents::Instance(child_instance.properties.to_owned())
                         } else {
                             VirtualFileContents::Bytes(contents_string)
@@ -92,7 +94,7 @@ impl InstructionReader for VirtualFileSystem {
             }
 
             Instruction::CreateFolder { folder } => {
-                let name = folder.to_string_lossy().replace("\\", "/");
+                let name = folder.to_string_lossy().replace('\\', "/");
                 self.files.insert(
                     name,
                     VirtualFile {
@@ -104,9 +106,23 @@ impl InstructionReader for VirtualFileSystem {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn change_content_strings(expected: &str) -> String {
+    let mut expected2 = String::new();
+    let mut prev = '\0';
+    for c in expected.chars() {
+        if prev == '\r' && c == '\n' {
+            expected2.pop();
+        }
+        expected2.push(c);
+        prev = c;
+    }
+    return expected2;
+}
+
 #[test]
 fn run_tests() {
-    let _ = env_logger::init();
+    env_logger::init();
     for entry in fs::read_dir("./test-files").expect("couldn't read test-files") {
         let entry = entry.unwrap();
         let path = entry.path();

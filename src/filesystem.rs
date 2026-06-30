@@ -1,4 +1,5 @@
 use crate::structures::*;
+use log::warn;
 use serde::{ser::SerializeMap, Serialize, Serializer};
 use std::{
     collections::BTreeMap,
@@ -6,7 +7,6 @@ use std::{
     io::Write,
     path::PathBuf,
 };
-
 const SRC: &str = "src";
 
 fn serialize_project_tree<S: Serializer>(
@@ -60,14 +60,14 @@ impl FileSystem {
 }
 
 impl InstructionReader for FileSystem {
-    fn read_instruction<'a>(&mut self, instruction: Instruction<'a>) {
+    fn read_instruction(&mut self, instruction: Instruction) {
         match instruction {
             Instruction::AddToTree {
                 name,
                 mut partition,
             } => {
                 assert!(
-                    self.project.tree.get(&name).is_none(),
+                    !self.project.tree.contains_key(&name),
                     "Duplicate item added to tree! Instances can't have the same name: {}",
                     name
                 );
@@ -76,7 +76,7 @@ impl InstructionReader for FileSystem {
                     partition.path = Some(PathBuf::from(SRC).join(path));
                 }
 
-                for mut child in partition.children.values_mut() {
+                for child in partition.children.values_mut() {
                     if let Some(path) = &child.path {
                         child.path = Some(PathBuf::from(SRC).join(path));
                     }
@@ -86,30 +86,45 @@ impl InstructionReader for FileSystem {
             }
 
             Instruction::CreateFile { filename, contents } => {
-                let mut file = File::create(self.source.join(&filename)).unwrap_or_else(|error| {
-                    panic!("can't create file {:?}: {:?}", filename, error)
-                });
-                file.write_all(&contents).unwrap_or_else(|error| {
-                    panic!("can't write to file {:?} due to {:?}", filename, error)
-                });
+                let path = self.source.join(&filename);
+                let mut file = match File::create(&path) {
+                    Ok(file) => file,
+                    Err(error) => {
+                        warn!("Couldn't create file {}: {}", filename.display(), error);
+                        return;
+                    }
+                };
+                if let Err(error) = file.write_all(&contents) {
+                    warn!("Couldn't write to file {}: {}", filename.display(), error);
+                }
             }
 
             Instruction::CreateFolder { folder } => {
-                fs::create_dir_all(self.source.join(&folder)).unwrap_or_else(|error| {
-                    panic!("can't write to folder {:?}: {:?}", folder, error)
-                });
+                if let Err(error) = fs::create_dir_all(self.source.join(&folder)) {
+                    warn!("Couldn't create folder {}: {}", folder.display(), error);
+                }
             }
         }
     }
 
     fn finish_instructions(&mut self) {
-        let mut file = File::create(self.root.join("default.project.json"))
-            .expect("can't create default.project.json");
-        file.write_all(
-            &serde_json::to_string_pretty(&self.project)
-                .expect("couldn't serialize project")
-                .as_bytes(),
-        )
-        .expect("can't write project");
+        let project_path = self.root.join("default.project.json");
+        let mut file = match File::create(&project_path) {
+            Ok(file) => file,
+            Err(error) => {
+                warn!("Couldn't create default.project.json: {:?}", error);
+                return;
+            }
+        };
+        let json = match serde_json::to_string_pretty(&self.project) {
+            Ok(json) => json,
+            Err(error) => {
+                warn!("Couldn't serialize project: {:?}", error);
+                return;
+            }
+        };
+        if let Err(error) = file.write_all(json.as_bytes()) {
+            warn!("Couldn't write to default.project.json: {:?}", error);
+        }
     }
 }

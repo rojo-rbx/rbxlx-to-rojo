@@ -14,7 +14,7 @@ fn replace_backslashes<S: Serializer>(
     match path {
         Some(value) => value
             .to_string_lossy()
-            .replace("\\", "/")
+            .replace('\\', "/")
             .serialize(serializer),
 
         None => serializer.serialize_none(),
@@ -55,7 +55,7 @@ pub(crate) struct MetaFile {
     pub ignore_unknown_instances: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum Instruction<'a> {
     AddToTree {
         name: String,
@@ -72,17 +72,35 @@ pub enum Instruction<'a> {
     },
 }
 
+impl<'a> std::fmt::Debug for Instruction<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AddToTree { name, partition: _ } => {
+                f.debug_struct("AddToTree").field("name", name).finish()
+            }
+            Self::CreateFile { filename, contents: _ } => f
+                .debug_struct("CreateFile")
+                .field("filename", &filename.display())
+                .finish(),
+            Self::CreateFolder { folder } => f
+                .debug_struct("CreateFolder")
+                .field("folder", &folder.display())
+                .finish(),
+        }
+    }
+}
+
 impl<'a> Instruction<'a> {
     pub fn add_to_tree(instance: &Instance, path: PathBuf) -> Self {
         Instruction::AddToTree {
             name: instance.name.clone(),
-            partition: Instruction::partition(&instance, path),
+            partition: Instruction::partition(instance, path),
         }
     }
 
     pub fn partition(instance: &Instance, path: PathBuf) -> TreePartition {
         TreePartition {
-            class_name: instance.class.clone(),
+            class_name: instance.class.to_string(),
             children: BTreeMap::new(),
             ignore_unknown_instances: true,
             path: Some(path),
@@ -92,9 +110,9 @@ impl<'a> Instruction<'a> {
 
 pub trait InstructionReader {
     fn finish_instructions(&mut self) {}
-    fn read_instruction<'a>(&mut self, instruction: Instruction<'a>);
+    fn read_instruction(&mut self, instruction: Instruction);
 
-    fn read_instructions<'a>(&mut self, instructions: Vec<Instruction<'a>>) {
+    fn read_instructions(&mut self, instructions: Vec<Instruction>) {
         for instruction in instructions {
             self.read_instruction(instruction);
         }
